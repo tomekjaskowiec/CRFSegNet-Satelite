@@ -1,0 +1,17 @@
+
+
+poolformer:
+https://github.com/sail-sg/poolformer 
+
+fpn:
+torchvision.ops.FeaturePyramidNetwork
+
+mmsegmentation
+
+
+
+loveda:
+https://github.com/Junjue-Wang/LoveDA
+
+
+

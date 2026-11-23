@@ -1,0 +1,22 @@
+name: loveda_crfsegnet
+seed: 42
+classes: [no-data, background, building, road, water, barren, forest, agriculture]
+model:
+  classes: 8
+  in_channels: 3
+  pretrained: true       # PoolFormer-S12 z ImageNet
+data:
+  name: loveda
+  root: data/loveda
+  crop: 512
+  val_crop: 512          # null = walidacja na pełnych obrazach 1024x1024 (wolniej)
+train:
+  epochs: 15
+  batch_size: 8
+  lr: 0.0001
+  weight_decay: 0.01
+  num_workers: 4
+  amp: true
+  ignore_index: 0        # LoveDA: 0 = no-data
+  dice_weight: 3.0
+  aux_weight: 0.4

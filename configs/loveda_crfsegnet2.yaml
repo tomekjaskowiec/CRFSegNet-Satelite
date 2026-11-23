@@ -1,0 +1,29 @@
+# PEŁNY TRENING (augmentacja włączona)
+name: loveda_crfsegnet_v2
+seed: 42
+classes: [no-data, background, building, road, water, barren, forest, agriculture]
+model:
+  classes: 8
+  in_channels: 3
+  pretrained: true
+data:
+  name: loveda
+  root: data/loveda
+  crop: 512
+  val_crop: null          # null = walidacja na pełnych obrazach (wolniej); 512 = szybciej, ale mniej rzetelnie
+  scale: [0.5, 2.0]       # AUGMENTACJA: losowe skalowanie
+  color_jitter: 0.2       # AUGMENTACJA: jasność / kontrast / nasycenie
+  rot90: true             # AUGMENTACJA: obroty o 90 stopni
+train:
+  epochs: 20
+  batch_size: 4
+  lr: 0.0006              # UWAGA: zapis dziesiętny; "6e-4" PyYAML wczytuje jako napis
+  backbone_lr_mult: 0.1   # backbone: 6e-5
+  warmup_iters: 500
+  class_weights: sqrt_inv
+  weight_decay: 0.01
+  num_workers: 2
+  amp: true
+  ignore_index: 0
+  dice_weight: 3.0
+  aux_weight: 0.4
