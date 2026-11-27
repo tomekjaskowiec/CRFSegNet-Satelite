@@ -1,6 +1,6 @@
 import torch, torch.nn as nn, torch.nn.functional as F
 import segmentation_models_pytorch as smp
-from .poolframer import PoolFormerS12
+from .poolframer import PoolFormerS12, load_pretrained
 from .fpn import FPN, conv_bn_relu
 from .ppm import MPFFM
 
@@ -11,9 +11,11 @@ class AuxFCN(nn.Module):
     def forward(self, x): return self.net(x)
 
 class CRFSegNet(nn.Module):
-    def __init__(self, n_cls=7, ch=256, pretrained=True):
+    def __init__(self, n_cls=7, ch=256, pretrained=True, drop_path_rate=0.1, drop=0.0):
         super().__init__()
-        self.backbone = PoolFormerS12()
+        self.backbone = PoolFormerS12(drop_path_rate=drop_path_rate, drop=drop)
+        if pretrained:
+            load_pretrained(self.backbone)
         self.neck = FPN(out_channels=ch)
         self.decoder = MPFFM(ch=ch, n_levels=4, n_cls=n_cls)
         self.aux = AuxFCN(ch, n_cls)
@@ -27,7 +29,7 @@ class CRFSegNet(nn.Module):
             return out, aux
         return out
 
-class CRFSegLoss(nn.Module):                   # CE + 3*Dice + 0.4*CE(aux)
+class CRFSegLoss(nn.Module):                   
     def __init__(self, ignore_index=255, alpha=3.0, w_aux=0.4):
         super().__init__()
         self.ce = nn.CrossEntropyLoss(ignore_index=ignore_index)

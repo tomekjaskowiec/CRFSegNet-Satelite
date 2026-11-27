@@ -39,6 +39,13 @@ def iou_per_class(conf):
     return tp / union.clamp(min=1)
 
 
+def prf_per_class(conf):
+    """conf[prawda, predykcja] -> (precision, recall, F1) na klasę. F1 = 2TP / (liczba predykcji + liczba pikseli prawdziwych)."""
+    conf = conf.float()
+    tp, pred, true = conf.diag(), conf.sum(0), conf.sum(1)
+    return tp / pred.clamp(min=1), tp / true.clamp(min=1), 2 * tp / (pred + true).clamp(min=1)
+
+
 def estimate_class_weights(ds, nc, ign, mode="sqrt_inv", n=300):
     idx = np.random.RandomState(0).choice(len(ds), min(n, len(ds)), replace=False)
     cnt = torch.zeros(nc)
@@ -101,6 +108,7 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--config")
     ap.add_argument("--resume")
+    ap.add_argument("--seed", type=int, help="nadpisz cfg.seed i dopisz _s<seed> do nazwy przebiegu (ignorowane przy --resume)")
     ap.add_argument("--workers", type=int, help="nadpisz train.num_workers (przy --resume config z yaml jest ignorowany)")
     args = ap.parse_args()
     if not args.config and not args.resume:
@@ -114,6 +122,9 @@ def main():
         run_dir = Path(args.resume).parent
     else:
         cfg = yaml.safe_load(open(args.config, encoding="utf-8"))
+        if args.seed is not None:
+            cfg["seed"] = args.seed
+            cfg["name"] = f"{cfg['name']}_s{args.seed}"
         run_dir = Path("runs") / f"{time.strftime('%Y%m%d_%H%M')}_{cfg['name']}"
         run_dir.mkdir(parents=True, exist_ok=True)
         with open(run_dir / "config.yaml", "w", encoding="utf-8") as f:
@@ -131,12 +142,15 @@ def main():
     print(f"run: {run_dir}")
 
     train_ds, val_ds = build_datasets(cfg)
-    print("augmentacja (scale, jitter, rot90):", getattr(train_ds, "scale", None),
-          getattr(train_ds, "jitter", None), getattr(train_ds, "rot90", None))
+    base = getattr(train_ds, "dataset", train_ds)        # Subset (holdout) -> właściwy dataset
+    print("augmentacja (scale, jitter, rot90):", getattr(base, "scale", None),
+          getattr(base, "jitter", None), getattr(base, "rot90", None))
+    print(f"seed: {cfg['seed']} | train: {len(train_ds)} | val: {len(val_ds)} | holdout: {cfg['data'].get('holdout', False)}")
     pin = device == "cuda"
     train_dl = DataLoader(train_ds, t["batch_size"], shuffle=True, drop_last=True,
                           num_workers=t["num_workers"], pin_memory=pin)
-    val_dl = DataLoader(val_ds, t["batch_size"], num_workers=min(t["num_workers"], 2), pin_memory=pin)
+    val_dl = DataLoader(val_ds, t.get("val_batch_size", t["batch_size"]),     # walidacja na dużych obrazach: mniejszy batch oszczędza VRAM
+                        num_workers=min(t["num_workers"], 2), pin_memory=pin)
 
     mcfg = dict(cfg["model"])
     if ckpt:
@@ -222,6 +236,8 @@ def main():
         if not per_iter:
             sched.step()
         t_train = time.time() - t0
+        if device == "cuda":
+            torch.cuda.empty_cache()               # zwolnij cache po treningu przed walidacją
 
         t1 = time.time()
         eval_model = ema.module if ema else model      # walidacja i wybór najlepszego: na wagach EMA, jeśli włączone
@@ -259,7 +275,7 @@ def main():
               f"val mIoU {score:.4f} | best {best:.4f} (ep {best_epoch}) | {secs:.0f}s (train {t_train:.0f}s, val {t_val:.0f}s)")
 
     summary = {
-        "name": cfg["name"], "run_dir": str(run_dir), "device": device, "gpu": gpu,
+        "name": cfg["name"], "seed": cfg["seed"], "data": cfg["data"], "run_dir": str(run_dir), "device": device, "gpu": gpu,
         "torch": torch.__version__, "params_m": round(params_m, 4),
         "epochs_done": t["epochs"], "best_miou": round(best, 5), "best_epoch": best_epoch,
         "train_seconds": round(elapsed, 1), "ema_decay": t.get("ema_decay"),

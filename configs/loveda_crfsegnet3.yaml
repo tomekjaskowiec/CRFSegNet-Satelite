@@ -14,6 +14,9 @@ data:
   scale: [0.5, 2.0]       # augmentacja: skala losowana log-jednostajnie
   color_jitter: 0.2       # augmentacja: jasność / kontrast / nasycenie
   rot90: true             # augmentacja: obroty o 90 stopni (oprócz odbić)
+  holdout: true
+  holdout_frac: 0.15
+  split_seed: 0
 train:
   epochs: 40
   batch_size: 4

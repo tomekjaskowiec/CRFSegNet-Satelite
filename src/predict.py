@@ -14,9 +14,9 @@ import torch
 from PIL import Image
 from torch.utils.data import DataLoader
 
-from src.datasets import COLORS, build_datasets, normalize
+from src.datasets import COLORS, build_datasets, build_test, normalize
 from src.model.crfsegnet.models import build_model
-from src.train import iou_per_class, update_conf
+from src.train import iou_per_class, prf_per_class, update_conf
 
 IMG_EXT = {".png", ".jpg", ".jpeg", ".bmp", ".tif", ".tiff"}
 
@@ -64,7 +64,7 @@ def run_files(model, cfg, a, device):
 def run_eval(model, cfg, a, device):
     cfg = copy.deepcopy(cfg)
     cfg["data"]["val_crop"] = None                      # ewaluacja na pełnych obrazach
-    _, val_ds = build_datasets(cfg)
+    val_ds = build_test(cfg) if a.test else build_datasets(cfg)[1]
     dl = DataLoader(val_ds, a.batch_size, num_workers=cfg["train"].get("num_workers", 0))
     nc, ign = cfg["model"]["classes"], cfg["train"]["ignore_index"]
     names = cfg.get("classes", [str(i) for i in range(nc)])
@@ -75,8 +75,13 @@ def run_eval(model, cfg, a, device):
         update_conf(conf, predict(model, img, a.flip), mask, nc, ign)
     iou = iou_per_class(conf).cpu()
     acc = (conf.diag().sum() / conf.sum().clamp(min=1)).item()
-    res = {"mIoU": round(iou[keep].mean().item(), 5), "pixel_acc": round(acc, 5),
-           "IoU": {names[c]: round(iou[c].item(), 4) for c in keep}}
+    prec, rec, f1 = (x.cpu() for x in prf_per_class(conf))
+    per = lambda v: {names[c]: round(v[c].item(), 4) for c in keep}
+    res = {"split": "test (oficjalny val)" if a.test else "val z configu",
+           "mIoU": round(iou[keep].mean().item(), 5), "mF1": round(f1[keep].mean().item(), 5),
+           "mPrecision": round(prec[keep].mean().item(), 5), "mRecall": round(rec[keep].mean().item(), 5),
+           "pixel_acc": round(acc, 5),
+           "IoU": per(iou), "Precision": per(prec), "Recall": per(rec), "F1": per(f1)}
     out = Path(a.out); out.mkdir(parents=True, exist_ok=True)
     (out / "eval.json").write_text(json.dumps(res, indent=2, ensure_ascii=False), encoding="utf-8")
     np.savetxt(out / "confusion_matrix.csv", conf.cpu().numpy(), fmt="%d", delimiter=",")
@@ -89,6 +94,7 @@ def main():
     ap.add_argument("--ckpt", required=True)
     ap.add_argument("--input", help="obraz lub folder z obrazami")
     ap.add_argument("--eval", action="store_true", help="policz mIoU na zbiorze val z configu")
+    ap.add_argument("--test", action="store_true", help="z --eval: oficjalny LoveDA val jako zbiór testowy (wymaga data.holdout)")
     ap.add_argument("--out", help="folder wyjściowy (domyślnie <run>/predictions lub <run>/eval)")
     ap.add_argument("--flip", action="store_true")
     ap.add_argument("--alpha", type=float, default=0.5)

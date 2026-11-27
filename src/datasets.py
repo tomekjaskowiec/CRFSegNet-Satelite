@@ -2,7 +2,7 @@ import math
 import random
 import numpy as np
 import torch
-from torch.utils.data import Dataset
+from torch.utils.data import Dataset, Subset
 import torch.nn.functional as F
 
 
@@ -93,6 +93,22 @@ class LoveDAWrapper(Dataset):
 
 
 
+def holdout_split(n, frac, seed):
+    """Stały podział indeksów (niezależny od seedu treningu - wszystkie seedy widzą ten sam podział)."""
+    perm = np.random.RandomState(seed).permutation(n)
+    k = int(round(n * frac))
+    return sorted(perm[k:].tolist()), sorted(perm[:k].tolist())
+
+
+def build_test(cfg):
+    """Zbiór testowy = oficjalny LoveDA `val` (split `test` nie ma publicznych masek), pełne obrazy.
+    Wolno go użyć tylko, gdy trening szedł z data.holdout: true (walidacja wydzielona z `train`)."""
+    d = cfg["data"]
+    if d["name"] != "loveda":
+        raise ValueError("build_test: tylko loveda")
+    return LoveDAWrapper(d["root"], "val", False, None)
+
+
 def build_datasets(cfg):
     d, m = cfg["data"], cfg["model"]
     crop = d.get("crop", 256)
@@ -103,6 +119,13 @@ def build_datasets(cfg):
         # augmentacja treningowa z configu (domyślnie wyłączona); data.val_crop: null = walidacja na pełnych obrazach
         aug = dict(scale=tuple(d.get("scale", (1.0, 1.0))),
                    jitter=d.get("color_jitter", 0.0), rot90=d.get("rot90", False))
+        if d.get("holdout"):
+            # trening i walidacja z oficjalnego `train` (podział po obrazach, stały seed);
+            # oficjalny `val` zostaje wyłącznie jako test -> build_test()
+            tr = LoveDAWrapper(d["root"], "train", True, crop, **aug)
+            va = LoveDAWrapper(d["root"], "train", False, d.get("val_crop", crop))
+            tr_idx, va_idx = holdout_split(len(tr), d.get("holdout_frac", 0.15), d.get("split_seed", 0))
+            return Subset(tr, tr_idx), Subset(va, va_idx)
         return (LoveDAWrapper(d["root"], "train", True, crop, **aug),
                 LoveDAWrapper(d["root"], "val", False, d.get("val_crop", crop)))
     raise ValueError(f"Nieznany dataset: {d['name']}")
