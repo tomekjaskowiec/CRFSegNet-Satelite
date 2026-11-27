@@ -4,6 +4,7 @@ import torch.nn as nn
 from torchvision.ops import StochasticDepth
 
 URL = "https://github.com/sail-sg/poolformer/releases/download/v1.0/poolformer_s12.pth.tar"
+LAYER_SCALE_INIT = 1e-5
 
 
 class PatchEmbed(nn.Module):
@@ -16,9 +17,9 @@ class PatchEmbed(nn.Module):
 
 
 class Pooling(nn.Module):
-    """AP'(x) = AvgPool_{KxK}(x) - x.
+    """AP'(x) = AvgPool_{3x3}(x) - x.
     count_include_pad=False jak w oficjalnej implementacji (na którą trenowano checkpoint):
-    na brzegach dzielimy przez liczbę realnych pikseli, nie przez K*K."""
+    na brzegach dzielimy przez liczbę realnych pikseli, nie przez 9."""
     def __init__(self, k=3):
         super().__init__()
         self.pool = nn.AvgPool2d(k, stride=1, padding=k // 2, count_include_pad=False)
@@ -49,15 +50,15 @@ class Mlp(nn.Module):
 
 
 class Block(nn.Module):
-    def __init__(self, dim, drop_path=0.0, pool_size=3, mlp_ratio=4, drop=0.0, layer_scale_init=1e-5):
+    def __init__(self, dim, drop_path=0.0, drop=0.0):
         super().__init__()
         self.norm1 = nn.GroupNorm(1, dim)          # LN
         self.norm2 = nn.GroupNorm(1, dim)
-        self.token_mixer = Pooling(pool_size)
-        self.mlp = Mlp(dim, mlp_ratio, drop)
+        self.token_mixer = Pooling()
+        self.mlp = Mlp(dim, 4, drop)
         self.drop_path = StochasticDepth(drop_path, "row")
-        self.layer_scale_1 = nn.Parameter(layer_scale_init * torch.ones(dim))
-        self.layer_scale_2 = nn.Parameter(layer_scale_init * torch.ones(dim))
+        self.layer_scale_1 = nn.Parameter(LAYER_SCALE_INIT * torch.ones(dim))
+        self.layer_scale_2 = nn.Parameter(LAYER_SCALE_INIT * torch.ones(dim))
 
     def forward(self, x):
         ls1 = self.layer_scale_1[:, None, None]
@@ -67,18 +68,18 @@ class Block(nn.Module):
         return x
 
 
-class PoolFormerS12(nn.Module):         # H/4, H/8, H/16, H/32
+class PoolFormerS12(nn.Module):         # wyjścia: H/4, H/8, H/16, H/32
     layers, dims = (2, 2, 6, 2), (64, 128, 320, 512)     # oficjalne PoolFormer-S12
     out_indices = (0, 2, 4, 6)
 
-    def __init__(self, drop_path_rate=0.1, drop=0.0, pool_size=3, layer_scale_init=1e-5):
+    def __init__(self, drop_path_rate=0.1, drop=0.0):
         super().__init__()
         L, D, total = self.layers, self.dims, sum(self.layers)
         self.patch_embed = PatchEmbed(7, 4, 2, 3, D[0])
         net = []
         for i in range(4):
             dpr = [drop_path_rate * (j + sum(L[:i])) / (total - 1) for j in range(L[i])]
-            net.append(nn.Sequential(*[Block(D[i], p, pool_size, 4, drop, layer_scale_init) for p in dpr]))
+            net.append(nn.Sequential(*[Block(D[i], p, drop) for p in dpr]))
             if i < 3:                                   # downsampling tylko po stopniach 1, 2, 3
                 net.append(PatchEmbed(3, 2, 1, D[i], D[i + 1]))
         self.network = nn.ModuleList(net)
@@ -95,9 +96,9 @@ class PoolFormerS12(nn.Module):         # H/4, H/8, H/16, H/32
         return outs
 
 
-def load_pretrained(model, url=URL, model_dir=None):
-    """Wczytuje oficjalne wagi ImageNet do backbone'u (strict=False: pomija head/norm klasyfikatora)."""
-    ckpt = torch.hub.load_state_dict_from_url(url, model_dir=model_dir, map_location="cpu")
+def load_pretrained(model):
+    """Wczytuje oficjalne wagi ImageNet do backbone'u (pomija head klasyfikatora)."""
+    ckpt = torch.hub.load_state_dict_from_url(URL, map_location="cpu")
     for k in ("state_dict", "model"):
         if isinstance(ckpt, dict) and k in ckpt and isinstance(ckpt[k], dict):
             ckpt = ckpt[k]
@@ -106,8 +107,6 @@ def load_pretrained(model, url=URL, model_dir=None):
     ok = {k: v for k, v in ckpt.items() if k in own and own[k].shape == v.shape}
     model.load_state_dict(ok, strict=False)
     missing = [k for k in own if k not in ok]
-    unexpected = [k for k in ckpt if k not in ok]
-    print(f"PoolFormer pretrained: wczytano {len(ok)}/{len(own)} tensorów")
-    print(f"  brak w checkpoincie (init losowy): {missing}")
-    print(f"  pominięte z checkpointu: {unexpected}")
+    assert all(k.startswith("norm") for k in missing), f"brak w checkpoincie poza normami wyjść: {missing}"
+    print(f"PoolFormer pretrained: wczytano {len(ok)}/{len(own)} tensorów (normy wyjść: init losowy)")
     return model

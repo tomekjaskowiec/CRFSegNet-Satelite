@@ -1,41 +1,27 @@
 import math
 import random
+
 import numpy as np
 import torch
-from torch.utils.data import Dataset, Subset
 import torch.nn.functional as F
+from torch.utils.data import Dataset, Subset
 
+# LoveDA po remapie: surowe etykiety 1..7 -> 0..6, surowe 0 (no-data) -> IGNORE
+CLASSES = ["background", "building", "road", "water", "barren", "forest", "agriculture"]
+NUM_CLASSES = len(CLASSES)
+IGNORE = 255
 
-#loveda kolory
 COLORS = np.array([
-    [0, 0, 0], [255, 255, 255], [255, 0, 0], [255, 255, 0],
-    [0, 0, 255], [159, 129, 183], [0, 255, 0], [255, 195, 128],
-], dtype=np.uint8) 
+    [255, 255, 255], [255, 0, 0], [255, 255, 0], [0, 0, 255],
+    [159, 129, 183], [0, 255, 0], [255, 195, 128],
+], dtype=np.uint8)
 
-
-MEAN = (0.485, 0.456, 0.406)   # statystyki ImageNet - na nich pretrenowany jest PoolFormer
+MEAN = (0.485, 0.456, 0.406)   
 STD = (0.229, 0.224, 0.225)
 
 
 def normalize(x):
-    if x.shape[-3] != 3:
-        return (x - 0.5) / 0.5
     return (x - x.new_tensor(MEAN).view(3, 1, 1)) / x.new_tensor(STD).view(3, 1, 1)
-
-class SyntheticSeg(Dataset):
-    """Losowe dane - tylko do sprawdzenia, że pipeline działa."""
-
-    def __init__(self, n, crop, channels, classes):
-        self.n, self.crop, self.channels, self.classes = n, crop, channels, classes
-
-    def __len__(self):
-        return self.n
-
-    def __getitem__(self, i):
-        img = torch.rand(self.channels, self.crop, self.crop)
-        mask = torch.randint(1, self.classes, (self.crop, self.crop))
-        return img, mask
-
 
 
 def color_jitter(img, j):
@@ -48,7 +34,7 @@ def color_jitter(img, j):
     return img.clamp(0, 1)
 
 
-class LoveDAWrapper(Dataset):
+class LoveDASeg(Dataset):
     def __init__(self, root, split, train, crop, scale=(1.0, 1.0), jitter=0.0, rot90=False):
         from torchgeo.datasets import LoveDA
 
@@ -65,6 +51,8 @@ class LoveDAWrapper(Dataset):
         mask = s["mask"].long()
         if mask.ndim == 3:
             mask = mask.squeeze(0)
+        mask = mask - 1                          # remap: 1..7 -> 0..6
+        mask[mask < 0] = IGNORE                  # surowe 0 (no-data) -> ignorowane
         if self.crop is None:                    # pełny obraz (ewaluacja / predykcja)
             return img, mask
         c = self.crop
@@ -92,7 +80,6 @@ class LoveDAWrapper(Dataset):
         return img, mask
 
 
-
 def holdout_split(n, frac, seed):
     """Stały podział indeksów (niezależny od seedu treningu - wszystkie seedy widzą ten sam podział)."""
     perm = np.random.RandomState(seed).permutation(n)
@@ -100,32 +87,20 @@ def holdout_split(n, frac, seed):
     return sorted(perm[k:].tolist()), sorted(perm[:k].tolist())
 
 
-def build_test(cfg):
-    """Zbiór testowy = oficjalny LoveDA `val` (split `test` nie ma publicznych masek), pełne obrazy.
-    Wolno go użyć tylko, gdy trening szedł z data.holdout: true (walidacja wydzielona z `train`)."""
-    d = cfg["data"]
-    if d["name"] != "loveda":
-        raise ValueError("build_test: tylko loveda")
-    return LoveDAWrapper(d["root"], "val", False, None)
-
-
 def build_datasets(cfg):
-    d, m = cfg["data"], cfg["model"]
+    """Trening i walidacja z oficjalnego `train` (podział po obrazach, stały seed).
+    Oficjalny `val` zostaje wyłącznie jako zbiór testowy -> build_test().
+    data.val_crop: null = walidacja na pełnych obrazach."""
+    d = cfg["data"]
     crop = d.get("crop", 256)
-    if d["name"] == "synthetic":
-        return (SyntheticSeg(64, crop, m["in_channels"], m["classes"]),
-                SyntheticSeg(16, crop, m["in_channels"], m["classes"]))
-    if d["name"] == "loveda":
-        # augmentacja treningowa z configu (domyślnie wyłączona); data.val_crop: null = walidacja na pełnych obrazach
-        aug = dict(scale=tuple(d.get("scale", (1.0, 1.0))),
-                   jitter=d.get("color_jitter", 0.0), rot90=d.get("rot90", False))
-        if d.get("holdout"):
-            # trening i walidacja z oficjalnego `train` (podział po obrazach, stały seed);
-            # oficjalny `val` zostaje wyłącznie jako test -> build_test()
-            tr = LoveDAWrapper(d["root"], "train", True, crop, **aug)
-            va = LoveDAWrapper(d["root"], "train", False, d.get("val_crop", crop))
-            tr_idx, va_idx = holdout_split(len(tr), d.get("holdout_frac", 0.15), d.get("split_seed", 0))
-            return Subset(tr, tr_idx), Subset(va, va_idx)
-        return (LoveDAWrapper(d["root"], "train", True, crop, **aug),
-                LoveDAWrapper(d["root"], "val", False, d.get("val_crop", crop)))
-    raise ValueError(f"Nieznany dataset: {d['name']}")
+    aug = dict(scale=tuple(d.get("scale", (1.0, 1.0))),
+               jitter=d.get("color_jitter", 0.0), rot90=d.get("rot90", False))
+    tr = LoveDASeg(d["root"], "train", True, crop, **aug)
+    va = LoveDASeg(d["root"], "train", False, d.get("val_crop", crop))
+    tr_idx, va_idx = holdout_split(len(tr), d.get("holdout_frac", 0.15), d.get("split_seed", 0))
+    return Subset(tr, tr_idx), Subset(va, va_idx)
+
+
+def build_test(cfg):
+    """Zbiór testowy = oficjalny LoveDA `val` (split `test` nie ma publicznych masek), pełne obrazy."""
+    return LoveDASeg(cfg["data"]["root"], "val", False, None)

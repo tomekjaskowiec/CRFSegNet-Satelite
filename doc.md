@@ -1,51 +1,41 @@
+# CRFSegNet Satellite image implementation
 
-## struktura środowiska 
-
-set-seg/
-├── configs/
-│   ├── smoke_test.yaml
-│   └── loveda_baseline.yaml
-├── data/loveda/              
-├── weights/                  
-├── runs/                  
-├── src/
-│   ├── __init__.py
-│   ├── models.py
-│   ├── datasets.py
-│   ├── train.py
-│   ├── predict.py
-│   ├── visualize.py
-│   └── runs.py
-├── requirements.txt
-└── .gitignore
-
-
-
-## specyfikacja satelitarna
-
--obrazy 256x256x
--tylko rgb
--pomijamy klase 0 bo to tło?
-
-
-
-
-
-## train.py
+## abstact
 
 
 
 
 
 
+## Project structure
+
+configs/                                            confiugration of runs
+data/                                                downloaded dataset
+notebooks/results.ipynb                  notebook directory with result analysis 
+runs/                                                direcory for runs (each run separate directory)   
+screens/                                           directory for screenshots used in results notebook
+src/
+    datasets.py                                  builds datasets for training, augmentation, holdout 
+    losses.py                                      CE loss, dice loss, aux loss, class weights
+    metrics.py                                    results metrics, confusion matrices, IoU/P/R/F1
+    train.py                                        training flow
+    predict.py                                    file level prediction
+    model/
+        poolformer.py                         backbone of model
+        fpn.py                                      neck of model
+        ppm.py                                    ppm + decoder
+        crfsegnet.py                            crfsegnet build with auxillary head
+        models.py                               final model implementation + additional models
+
+environment.yml, .gitignore, licences.txt, doc.md
+
+
+## Model theory
+
+//teoria modelu - tlumaczenie z artkuluy
 
 
 
-documention here
 
-NUM_CLASSES = 8  # LoveDA: 0 = no-data, 1..7 = klasy
-IGNORE = 0       # klasa 0 ignorujemy w loss i metrykach
-CROP = 256          #trening na 256x256 px
 
-wszystkie parametry do egezekucji uczenia, *love da ma 8 klas* 
 
