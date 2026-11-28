@@ -69,56 +69,90 @@ def main():
     #configuration of training arguments
     ap = argparse.ArgumentParser()
     ap.add_argument("--config", required=True)# configs must be used 
-    ap.add_argument("--seed", type=int, help="nadpisz cfg.seed i dopisz _s<seed> do nazwy przebiegu") #seed is optional 
+    ap.add_argument("--seed", 
+    type=int, help="nadpisz cfg.seed i dopisz _s<seed> do nazwy przebiegu") #seed is optional 
     args = ap.parse_args()
+
     with open(args.config, encoding="utf-8") as f:
         cfg=yaml.safe_load(f)
 
     if args.seed is not None:
         cfg["seed"] = args.seed
         cfg["name"] = f"{cfg['name']}_s{args.seed}"
+
+
+
+    #run dir create
     run_dir = Path("runs") / f"{time.strftime('%Y%m%d_%H%M')}_{cfg['name']}"
     run_dir.mkdir(parents=True)
     (run_dir / "config.yaml").write_text(yaml.safe_dump(cfg, allow_unicode=True, sort_keys=False), encoding="utf-8")
 
-    random.seed(cfg["seed"]); np.random.seed(cfg["seed"]); torch.manual_seed(cfg["seed"])
+    #seed assigned
+    random.seed(cfg["seed"])
+    np.random.seed(cfg["seed"])
+    torch.manual_seed(cfg["seed"])
+
     t = cfg["train"]
     device = "cuda" if torch.cuda.is_available() else "cpu"
+    
+    if device == "cpu":
+        print("Ready GPU has not been found, [y] if you want to continue using CPU:")
+        cp=input().strip().lower()
+        if cp != 'y':
+            return 0
+    
+    #amp use? [describe]
     use_amp = t.get("amp", False) and device == "cuda"
-    gpu = torch.cuda.get_device_name(0) if device == "cuda" else None
+    if device =="cuda":
+        gpu= torch.cuda.get_device_name(0)
+    else: 
+        gpu=None
+    
+    #cudnn library
     torch.backends.cudnn.benchmark = bool(t.get("cudnn_benchmark", False)) and device == "cuda"
     print(f"device: {device}" + (f" ({gpu})" if gpu else "") + f" | run: {run_dir}")
 
+    #dataset build
     train_ds, val_ds = build_datasets(cfg)
-    aug = train_ds.dataset            # Subset -> właściwy dataset
-    print("augmentacja (scale, jitter, rot90):", aug.scale, aug.jitter, aug.rot90)
+    aug = train_ds.dataset
+
+    print("augumentation: (scale, jitter, rot90):", aug.scale, aug.jitter, aug.rot90)
     print(f"seed: {cfg['seed']} | train: {len(train_ds)} | val: {len(val_ds)}")
+
+    #dataloader
     pin = device == "cuda"
     nw = t.get("num_workers", 0)
     train_dl = DataLoader(train_ds, t["batch_size"], shuffle=True, drop_last=True, num_workers=nw, pin_memory=pin)
-    val_dl = DataLoader(val_ds, t.get("val_batch_size", t["batch_size"]),     # walidacja na dużych obrazach: mniejszy batch oszczędza VRAM
-                        num_workers=min(nw, 2), pin_memory=pin)
-
+    val_dl = DataLoader(val_ds, t.get("val_batch_size", t["batch_size"]),num_workers=min(nw, 2), pin_memory=pin)     # walidacja na dużych obrazach: mniejszy batch oszczędza VRAM
+    
+    #model build
     model = build_model(cfg["model"]).to(device)
-    params_m = sum(p.numel() for p in model.parameters()) / 1e6
+    params_m = sum(p.numel() for p in model.parameters())/1e6
     print(f"parametry: {params_m:.3f} M")
 
     opt = build_optimizer(model, t)
     warm = int(t.get("warmup_iters", 0))
     total_it = t["epochs"] * len(train_dl)
+    #scheduler 
     sched = torch.optim.lr_scheduler.LambdaLR(      # rozgrzewka liniowa + cosine, krokowane co iterację
         opt, lambda i: (i + 1) / warm if i < warm
         else 0.5 * (1 + math.cos(math.pi * (i - warm) / max(1, total_it - warm))))
+    #if amp true:
     scaler = torch.amp.GradScaler("cuda", enabled=use_amp)
+    #clipnig gradients:
     clip = t.get("grad_clip")
+    #EMA:
     ema = EMA(model, t["ema_decay"]) if t.get("ema_decay") else None
 
     w = None
     if t.get("class_weights"):
+        #in case we take other method than sqrt_inf
         mode = "sqrt_inv" if t["class_weights"] is True else t["class_weights"]
         w = estimate_class_weights(train_ds, mode)
+        #saving class weights
         (run_dir / "class_weights.json").write_text(json.dumps(w.tolist()))
         print("wagi klas:", [round(x, 2) for x in w.tolist()])
+
     loss_fn = SegLoss(alpha=t.get("dice_weight", 3.0), w_aux=t.get("aux_weight", 0.4),
                       class_weights=w.to(device) if w is not None else None)
 
@@ -126,16 +160,28 @@ def main():
     log.write_text("epoch,train_loss,val_ce,val_miou,lr,seconds\n")
     best, best_epoch, best_iou, elapsed = -1.0, 0, None, 0.0
 
+
+
+    #main training loop
+
+
     for epoch in range(1, t["epochs"] + 1):
         t0 = time.time()
         model.train()
         total = 0.0
+
+        #batch loop
         for img, mask in train_dl:
             img, mask = img.to(device, non_blocking=True), mask.to(device, non_blocking=True)
+
+            #prediction 
             with torch.autocast(device_type=device, enabled=use_amp):
                 res = model(normalize(img))
-            out, aux = res if isinstance(res, tuple) else (res, None)   # CRFSegNet: (out, aux); modele z smp: tylko out
-            loss = loss_fn(out.float(), mask, aux.float() if aux is not None else None)   # loss w fp32 (Dice wrażliwy na fp16)
+
+            out, aux = res if isinstance(res, tuple) else (res, None)   #CRFSegNet: (out, aux); modele z smp: tylko out
+            loss = loss_fn(out.float(), mask, aux.float() if aux is not None else None)   
+
+            
             opt.zero_grad(set_to_none=True)
             scaler.scale(loss).backward()
             if clip:
@@ -149,8 +195,10 @@ def main():
             total += loss.item()
         t_train = time.time() - t0
         if device == "cuda":
-            torch.cuda.empty_cache()               # zwolnij cache po treningu przed walidacją
+            torch.cuda.empty_cache()               #clear cache 
 
+
+        #validation
         t1 = time.time()
         eval_model = ema.module if ema else model      # walidacja i wybór najlepszego: na wagach EMA, jeśli włączone
         conf, vce = evaluate(eval_model, val_dl, device, use_amp)
