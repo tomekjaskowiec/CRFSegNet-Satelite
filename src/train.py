@@ -43,8 +43,9 @@ class EMA:
 
 
 def build_optimizer(model, t):
-    """lr dekodera = t.lr; backbone = lr * backbone_lr_mult (jeśli podano).
-    no_wd_1d: true -> bez weight decay dla biasów, norm i layer_scale (parametry 1-wymiarowe)."""
+
+    
+    #leartrning rate, weight decay, muiltipler for backnbone lr 
     lr, wd, mult = t["lr"], t["weight_decay"], t.get("backbone_lr_mult")
 
     def split(params, lr_):
@@ -56,20 +57,23 @@ def build_optimizer(model, t):
     if mult is None:
         groups = split(list(model.parameters()), lr)
     else:
-        enc = model.backbone if hasattr(model, "backbone") else model.encoder   # CRFSegNet: backbone, smp: encoder
-        bb = list(enc.parameters()); ids = {id(p) for p in bb}
+        enc = model.backbone if hasattr(model, "backbone") else model.encoder   #different encoder names
+        bb = list(enc.parameters()) 
+        ids = {id(p) for p in bb} #unique ids for paraemeter of back bone
         rest = [p for p in model.parameters() if id(p) not in ids]
-        groups = split(bb, lr * mult) + split(rest, lr)       # ostatnia grupa = lr dekodera (do logowania)
+        groups = split(bb, lr * mult) + split(rest, lr)       
     return torch.optim.AdamW(groups)
 
 
 def main():
+    #configuration of training arguments
     ap = argparse.ArgumentParser()
-    ap.add_argument("--config", required=True)
-    ap.add_argument("--seed", type=int, help="nadpisz cfg.seed i dopisz _s<seed> do nazwy przebiegu")
+    ap.add_argument("--config", required=True)# configs must be used 
+    ap.add_argument("--seed", type=int, help="nadpisz cfg.seed i dopisz _s<seed> do nazwy przebiegu") #seed is optional 
     args = ap.parse_args()
+    with open(args.config, encoding="utf-8") as f:
+        cfg=yaml.safe_load(f)
 
-    cfg = yaml.safe_load(open(args.config, encoding="utf-8"))
     if args.seed is not None:
         cfg["seed"] = args.seed
         cfg["name"] = f"{cfg['name']}_s{args.seed}"

@@ -1,0 +1,2 @@
+,mIoU,mF1,mPrecision,mRecall,pixel_acc
+CRFSegNet,50.92 ± 0.00,67.13 ± 0.00,67.92 ± 0.00,69.01 ± 0.00,67.61 ± 0.00

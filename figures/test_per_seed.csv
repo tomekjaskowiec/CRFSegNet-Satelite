@@ -1,0 +1,2 @@
+model,seed,mIoU,mF1,mPrecision,mRecall,pixel_acc
+CRFSegNet,0,0.5092,0.6713,0.6792,0.6901,0.6761

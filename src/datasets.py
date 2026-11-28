@@ -6,10 +6,11 @@ import torch
 import torch.nn.functional as F
 from torch.utils.data import Dataset, Subset
 
-# LoveDA po remapie: surowe etykiety 1..7 -> 0..6, surowe 0 (no-data) -> IGNORE
 CLASSES = ["background", "building", "road", "water", "barren", "forest", "agriculture"]
 NUM_CLASSES = len(CLASSES)
-IGNORE = 255
+
+
+IGNORE = 255 #ignore 255 becuz in loveda label 0 is no data
 
 COLORS = np.array([
     [255, 255, 255], [255, 0, 0], [255, 255, 0], [0, 0, 255],
@@ -48,59 +49,74 @@ class LoveDASeg(Dataset):
     def __getitem__(self, index):
         s = self.ds[index]
         img = s["image"].float() / 255.0
-        mask = s["mask"].long()
+    
+        mask = s["mask"].long() #cross entropy func requires long type
+        
         if mask.ndim == 3:
             mask = mask.squeeze(0)
-        mask = mask - 1                          # remap: 1..7 -> 0..6
-        mask[mask < 0] = IGNORE                  # surowe 0 (no-data) -> ignorowane
-        if self.crop is None:                    # pełny obraz (ewaluacja / predykcja)
+
+        
+        mask = mask - 1                         
+        mask[mask < 0] = IGNORE #remap class    
+
+
+        if self.crop is None:                    
             return img, mask
         c = self.crop
-        if not self.train:                       # walidacja: stały wycinek z lewego górnego rogu
+
+        if not self.train:                       # validation -> right corner top
             return img[:, :c, :c], mask[:c, :c]
+
+
+
+        #scaling process: 
         _, h, w = img.shape
         lo, hi = self.scale
-        sc = math.exp(random.uniform(math.log(lo), math.log(hi)))     # skala log-jednostajna: zoom in/out równie prawdopodobne
-        cs = min(int(round(c / sc)), h, w)                            # wycinek c/scale px -> skalowany do c
+        
+        sc = math.exp(random.uniform(math.log(lo), math.log(hi)))     
+        cs = min(int(round(c / sc)), h, w)                            
         y, x = random.randint(0, h - cs), random.randint(0, w - cs)
         img, mask = img[:, y:y + cs, x:x + cs], mask[y:y + cs, x:x + cs]
+    
         if cs != c:
             img = F.interpolate(img[None], size=(c, c), mode="bilinear", align_corners=False,
-                                antialias=cs > c)[0]                     # antialias przy zmniejszaniu
+                                antialias=cs > c)[0]                     
             mask = F.interpolate(mask[None, None].float(), size=(c, c), mode="nearest")[0, 0].long()
+
+        #flipping 
         if random.random() < 0.5:
             img, mask = img.flip(-1), mask.flip(-1)
+
         if random.random() < 0.5:
             img, mask = img.flip(-2), mask.flip(-2)
+
+        #rotation
         if self.rot90:
             k = random.randint(0, 3)
             img, mask = torch.rot90(img, k, (1, 2)), torch.rot90(mask, k, (0, 1))
+        #color jitter
         if self.jitter > 0:
             img = color_jitter(img, self.jitter)
         return img, mask
 
 
 def holdout_split(n, frac, seed):
-    """Stały podział indeksów (niezależny od seedu treningu - wszystkie seedy widzą ten sam podział)."""
     perm = np.random.RandomState(seed).permutation(n)
     k = int(round(n * frac))
     return sorted(perm[k:].tolist()), sorted(perm[:k].tolist())
 
 
 def build_datasets(cfg):
-    """Trening i walidacja z oficjalnego `train` (podział po obrazach, stały seed).
-    Oficjalny `val` zostaje wyłącznie jako zbiór testowy -> build_test().
-    data.val_crop: null = walidacja na pełnych obrazach."""
+
     d = cfg["data"]
     crop = d.get("crop", 256)
     aug = dict(scale=tuple(d.get("scale", (1.0, 1.0))),
                jitter=d.get("color_jitter", 0.0), rot90=d.get("rot90", False))
-    tr = LoveDASeg(d["root"], "train", True, crop, **aug)
-    va = LoveDASeg(d["root"], "train", False, d.get("val_crop", crop))
+    tr = LoveDASeg(d["root"], "train", True, crop, **aug) #training set
+    va = LoveDASeg(d["root"], "train", False, d.get("val_crop", crop)) #validation set
     tr_idx, va_idx = holdout_split(len(tr), d.get("holdout_frac", 0.15), d.get("split_seed", 0))
     return Subset(tr, tr_idx), Subset(va, va_idx)
 
-
+#test set
 def build_test(cfg):
-    """Zbiór testowy = oficjalny LoveDA `val` (split `test` nie ma publicznych masek), pełne obrazy."""
     return LoveDASeg(cfg["data"]["root"], "val", False, None)

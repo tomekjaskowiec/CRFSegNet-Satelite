@@ -1,0 +1,2 @@
+,parametry [M],czas treningu [min],"inferencja [ms], 1024², cuda"
+CRFSegNet,21.57,40.9,169.5
