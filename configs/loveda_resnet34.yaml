@@ -1,37 +1,37 @@
-# PEŁNY TRENING: poprawny harmonogram lr, augmentacja, EMA, obcinanie gradientów
-name: loveda_unet_resnet34_oldproto
-seed: 42
-classes: [no-data, background, building, road, water, barren, forest, agriculture]
-model:
-  arch: unet            # albo deeplabv3plus
-  encoder: resnet34
-  classes: 8            # tyle, ile masz w configu v3
-  in_channels: 3
-  pretrained: true
+# Baseline: ten sam pipeline, te same dane i hiperparametry co CRFSegNet (loveda_crfsegnet4).
+# Różni się tylko `name` i sekcja `model`. Jeśli zmienisz epochs/crop/lr w configu CRFSegNet,
+# zmień je tutaj tak samo.
+name: loveda_unet_resnet34
+seed: 0
 data:
-  name: loveda
-  root: data/loveda
-  crop: 512
-  val_crop: null          # null = walidacja na pełnych obrazach (rzetelnie, ale wolniej); 512 = szybciej
-  scale: [0.5, 2.0]       # augmentacja: skala losowana log-jednostajnie
-  color_jitter: 0.2       # augmentacja: jasność / kontrast / nasycenie
-  rot90: true             # augmentacja: obroty o 90 stopni (oprócz odbić)
+  root: data/LoveDA
+  crop: 256
+  val_crop: null
+  holdout_frac: 0.15
   split_seed: 0
+  scale:
+  - 0.5
+  - 2.0
+  color_jitter: 0.2
+  rot90: true
+model:
+  arch: unet
+  encoder: resnet34
+  pretrained: true
 train:
+  epochs: 20
+  batch_size: 8
   val_batch_size: 2
-  epochs: 40
-  batch_size: 4
-  lr: 0.0006              # dekoder; zapis dziesiętny ("6e-4" PyYAML wczyta jako napis!)
-  backbone_lr_mult: 0.1   # backbone: 6e-5
-  warmup_iters: 500       # rozgrzewka liniowa, potem cosine (krokowane co iterację)
-  weight_decay: 0.01
-  no_wd_1d: true          # bez weight decay dla biasów, norm i layer_scale
-  grad_clip: 1.0          # obcinanie normy gradientu
-  ema_decay: 0.999        # średnia krocząca wag; walidacja i best.pt liczone na wagach EMA
-  class_weights: sqrt_inv
-  cudnn_benchmark: true   # szybsze konwolucje przy stałym rozmiarze wejścia
   num_workers: 2
-  amp: true
-  ignore_index: 0
+  lr: 0.0006
+  backbone_lr_mult: 0.3
+  weight_decay: 0.01
+  no_wd_1d: true
+  warmup_iters: 500
+  grad_clip: 1.0
+  ema_decay: 0.999
+  class_weights: sqrt_inv
   dice_weight: 3.0
   aux_weight: 0.4
+  amp: true
+  cudnn_benchmark: true

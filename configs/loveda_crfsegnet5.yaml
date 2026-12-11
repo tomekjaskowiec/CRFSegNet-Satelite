@@ -1,0 +1,36 @@
+name: loveda_crfsegnet5   
+seed: 0
+
+data:
+  root: data/LoveDA
+  crop: 768
+  val_crop: null
+  holdout_frac: 0.15
+  split_seed: 0
+  scale: [0.5, 2.0]
+  color_jitter: 0.4
+  rot90: true
+
+model:
+  arch: crfsegnet
+  pretrained: true
+  ch: 256
+  drop_path_rate: 0.1
+
+train:
+  epochs: 70
+  batch_size: 16
+  val_batch_size: 2
+  num_workers: 4
+  lr: 6.0e-4
+  backbone_lr_mult: 0.5
+  weight_decay: 0.01
+  no_wd_1d: true
+  warmup_iters: 500
+  grad_clip: 1.0
+  ema_decay: 0.999
+  class_weights: sqrt_inv
+  dice_weight: 2.0
+  aux_weight: 0.4
+  amp: true
+  cudnn_benchmark: true

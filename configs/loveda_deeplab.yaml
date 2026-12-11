@@ -1,0 +1,37 @@
+# Baseline: ten sam pipeline, te same dane i hiperparametry co CRFSegNet (loveda_crfsegnet4).
+# Różni się tylko `name` i sekcja `model`. Jeśli zmienisz epochs/crop/lr w configu CRFSegNet,
+# zmień je tutaj tak samo.
+name: loveda_deeplabv3plus_resnet34
+seed: 0
+data:
+  root: data/LoveDA
+  crop: 256
+  val_crop: null
+  holdout_frac: 0.15
+  split_seed: 0
+  scale:
+  - 0.5
+  - 2.0
+  color_jitter: 0.2
+  rot90: true
+model:
+  arch: deeplabv3plus
+  encoder: resnet34
+  pretrained: true
+train:
+  epochs: 20
+  batch_size: 8
+  val_batch_size: 2
+  num_workers: 4
+  lr: 0.0006
+  backbone_lr_mult: 0.3
+  weight_decay: 0.01
+  no_wd_1d: true
+  warmup_iters: 500
+  grad_clip: 1.0
+  ema_decay: 0.999
+  class_weights: sqrt_inv
+  dice_weight: 3.0
+  aux_weight: 0.4
+  amp: true
+  cudnn_benchmark: true

@@ -7,7 +7,7 @@ seed: 0
 
 data:
   root: data/LoveDA
-  crop: 256
+  crop: 512
   val_crop: null          
   holdout_frac: 0.15
   split_seed: 0
@@ -17,12 +17,12 @@ data:
 
 model:
   arch: crfsegnet
-  pretrained: true
+  pretrained: True
   ch: 256
   drop_path_rate: 0.2
 
 train:
-  epochs: 20
+  epochs: 35
   batch_size: 8
   val_batch_size: 2
   num_workers: 4
@@ -37,4 +37,4 @@ train:
   dice_weight: 3.0
   aux_weight: 0.4
   amp: true
-  cudnn_benchmark: true
+  cudnn_benchmark: truec
