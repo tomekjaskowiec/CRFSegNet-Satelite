@@ -2,6 +2,7 @@ data/
 runs/
 weights/
 screens/
+figures/
 
 __pycache__/
 *.py[cod]
