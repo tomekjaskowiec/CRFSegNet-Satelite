@@ -1,8 +1,4 @@
-"""Trening. Każdy przebieg trafia do osobnego folderu runs/<data>_<nazwa>/.
 
-  python -m src.train --config configs/loveda_crfsegnet.yaml
-  python -m src.train --config configs/loveda_crfsegnet.yaml --seed 1     # nazwa przebiegu dostaje sufiks _s1
-"""
 import argparse
 import copy
 import json
